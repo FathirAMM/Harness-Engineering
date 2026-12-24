@@ -7,6 +7,7 @@ from agents import (
     general_agent,
     reviewer_agent
 )
+from rules import BLOCKED_ANSWER, check, route_question
 
 
 class SupportState(TypedDict):
@@ -20,34 +21,28 @@ class SupportState(TypedDict):
 
 def guardrail_node(state: SupportState):
     """
-    A simple deterministic safety layer.
-    In a real system this could include moderation,
-    PII detection, permissions and policy checks.
+    A simple deterministic safety layer (rules live in rules.py).
+    It blocks dangerous requests and removes card numbers or passwords the
+    customer pasted, so they never reach an LLM.
+    In a real system this could include moderation, PII detection,
+    permissions and policy checks.
     """
-    question = state["question"].lower()
-    dangerous_phrases = [
-        "give me your password",
-        "steal password",
-        "full credit card number",
-        "How to change or reset password?"
-    ]
-
-    blocked = any(phrase in question for phrase in dangerous_phrases)
-
+    result = check(state["question"])
     trace = state.get("trace", []) + ["Guardrail checked the request"]
+    if result.redacted:
+        trace.append("Guardrail removed: " + ", ".join(sorted(set(result.redacted))))
 
-    if blocked:
+    if result.blocked:
         return {
             "blocked": True,
-            "final_answer": (
-                "I can't help with requests involving passwords, stolen credentials, "
-                "or full payment-card information."
-            ),
+            "route": "blocked",
+            "final_answer": BLOCKED_ANSWER,
             "trace": trace,
         }
 
     return {
         "blocked": False,
+        "question": result.question,
         "trace": trace,
     }
 
@@ -56,8 +51,6 @@ def after_guardrail(state: SupportState) -> Literal["router", "end"]:
     if state["blocked"]:
         return "end"
     return "router"
-
-
 
 
 def router_node(state: SupportState):
@@ -69,24 +62,7 @@ def router_node(state: SupportState):
     If a rule is simple and predictable, normal Python code is often
     cheaper, faster and easier to test.
     """
-    question = state["question"].lower()
-
-    technical_words = [
-        "error", "bug", "login", "api", "install",
-        "installation", "code", "server", "technical"
-    ]
-    billing_words = [
-        "price", "pricing", "payment", "refund", "bill",
-        "billing", "subscription", "plan", "charged"
-    ]
-
-    if any(word in question for word in technical_words):
-        route = "technical"
-    elif any(word in question for word in billing_words):
-        route = "billing"
-    else:
-        route = "general"
-
+    route = route_question(state["question"])
     return {
         "route": route,
         "trace": state.get("trace", []) + [f"Router selected: {route}"],
@@ -194,7 +170,7 @@ def run_support_system(question: str):
     result = support_graph.invoke(initial_state)
 
     return {
-        "route": result.get("route", "blocked"),
+        "route": result.get("route") or "blocked",
         "answer": result["final_answer"],
         "trace": result.get("trace", []),
     }
