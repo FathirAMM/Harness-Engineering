@@ -20,8 +20,8 @@ router
   └─► general_agent   ─┘
 ```
 
-1. **Guardrail** — a deterministic safety check that blocks requests containing dangerous phrases (e.g. requests for passwords or full card numbers) before any agent sees them.
-2. **Router** — deterministic keyword-based routing (no LLM call) that classifies the question as `technical`, `billing`, or `general`.
+1. **Guardrail** — a deterministic safety check (see [rules.py](rules.py)) that blocks dangerous requests (asking for someone's password, stealing credentials, full card numbers) and **removes card numbers and passwords** a customer pastes (checked with the Luhn card checksum), so they never reach an LLM.
+2. **Router** — deterministic keyword-based routing (no LLM call). It counts whole-word matches for technical and billing words and picks the bigger group; with no matches the route is `general`.
 3. **Specialist agents** — one of three agents (`technical_agent`, `billing_agent`, `general_agent`) drafts an answer using an LLM, each with its own system prompt and constraints.
 4. **Reviewer** — a final LLM pass that checks the draft for clarity, relevance, safety, and unsupported claims, and rewrites it if needed.
 
@@ -39,6 +39,8 @@ Agents use [Groq](https://groq.com/) via `langchain-groq`, calling the `openai/g
 .
 ├── app.py            # FastAPI app: serves the chat UI and /api/chat endpoint
 ├── graph.py           # LangGraph state graph: guardrail → router → agent → reviewer
+├── rules.py           # Guardrail and router rules (plain Python, unit-tested)
+├── tests/             # Tests for rules.py (no API key needed)
 ├── agents.py          # Agent implementations (technical, billing, general, reviewer)
 ├── templates/
 │   └── index.html     # Chat UI (Jinja2 template)
@@ -81,6 +83,8 @@ Agents use [Groq](https://groq.com/) via `langchain-groq`, calling the `openai/g
 
    ```env
    GROQ_API_KEY=your_groq_api_key_here
+   # optional
+   GROQ_MODEL=openai/gpt-oss-20b
    ```
 
 ## Running the app
@@ -97,7 +101,15 @@ Alternatively, run it directly with uvicorn:
 uvicorn app:app --host 0.0.0.0 --port 8080 --reload
 ```
 
-Then open [http://localhost:8080](http://localhost:8080) in your browser to use the chat interface.
+Then open [http://localhost:8080](http://localhost:8080) in your browser to use the chat interface (Ctrl+Enter sends).
+
+`GET /health` shows that the server is up and which model it uses.
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ## API
 
@@ -132,10 +144,12 @@ Send a customer support question and receive a routed, reviewed answer.
 - `answer` — the final, reviewer-approved response.
 - `trace` — an ordered list of the steps the graph executed, for observability/debugging.
 
+Errors: `422` for an empty or too-long message (max 4000 characters), `503` when `GROQ_API_KEY` is missing, `502` when the AI service fails. The response has a `detail` field explaining why.
+
 ## Safety notes
 
 This is a demo/learning project, not a production-hardened system:
 
-- The guardrail uses a small, hardcoded phrase list — it is illustrative, not a real moderation layer.
+- The guardrail uses a small set of patterns and a card-number check — it is illustrative, not a real moderation layer.
 - Billing responses are constrained to a hardcoded demo policy (Starter $10/mo, Pro $25/mo) and are instructed never to confirm refunds or request sensitive payment details.
 - No conversation memory or persistence is implemented — each request is stateless.

@@ -12,11 +12,18 @@ document.querySelectorAll(".example").forEach((button) => {
     });
 });
 
+messageInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+        sendButton.click();
+    }
+});
+
 sendButton.addEventListener("click", async () => {
     const message = messageInput.value.trim();
 
     if (!message) {
-        alert("Please enter a question.");
+        messageInput.focus();
+        messageInput.placeholder = "Please enter a question first.";
         return;
     }
 
@@ -40,11 +47,14 @@ sendButton.addEventListener("click", async () => {
             }),
         });
 
-        if (!response.ok) {
-            throw new Error("Server returned an error.");
-        }
+        const data = await response.json().catch(() => ({}));
 
-        const data = await response.json();
+        if (!response.ok) {
+            const detail = Array.isArray(data.detail)
+                ? data.detail.map((d) => d.msg).join(" ")
+                : data.detail;
+            throw new Error(detail || `Server returned ${response.status}.`);
+        }
 
         answerBox.textContent = data.answer;
         routeBadge.textContent = data.route;
@@ -57,8 +67,7 @@ sendButton.addEventListener("click", async () => {
         });
     } catch (error) {
         answerBox.className = "answer error";
-        answerBox.textContent =
-            "Something went wrong. Check the terminal and your GROQ_API_KEY.";
+        answerBox.textContent = `Something went wrong: ${error.message}`;
     } finally {
         sendButton.disabled = false;
         sendButton.textContent = "Run Multi-Agent System";

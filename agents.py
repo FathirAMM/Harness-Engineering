@@ -1,18 +1,25 @@
 import os
-from langchain_groq import ChatGroq
+from functools import lru_cache
+
 from dotenv import load_dotenv
+from langchain_groq import ChatGroq
 
 load_dotenv()
 
-MODEL_NAME = "openai/gpt-oss-20b"
+MODEL_NAME = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 
 
+class MissingAPIKey(RuntimeError):
+    pass
+
+
+@lru_cache(maxsize=1)
 def get_llm():
-    return ChatGroq(
-        model= MODEL_NAME,
-        temperature=0.2,
-        api_key=os.getenv("GROQ_API_KEY")
-    )
+    """One shared client, created on first use."""
+    key = os.getenv("GROQ_API_KEY")
+    if not key:
+        raise MissingAPIKey("GROQ_API_KEY is not set. Add it to your .env file.")
+    return ChatGroq(model=MODEL_NAME, temperature=0.2, api_key=key, timeout=60, max_retries=2)
 
 
 def technical_agent(question: str) -> str:
